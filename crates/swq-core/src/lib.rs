@@ -12,9 +12,10 @@
 //!     the optimization.
 //!   * Every arithmetic operation is integer fixed-point, so a run is bit-identical
 //!     on any CPU or GPU. Verification is one exact re-run, not a ZK proof.
-#![forbid(unsafe_code)]
+#![deny(unsafe_code)]
 
 mod tanh_lut;
+pub mod simd;
 pub use tanh_lut::{TANH_LUT, TANH_LUT_LEN};
 
 /// Fixed-point fractional bits (Q15).
@@ -207,28 +208,28 @@ impl Hamiltonian {
     /// True (integer) energy of a hard spin configuration packed as a u64 bitmask,
     /// where bit `i` set means `s_i = +1` and clear means `s_i = -1`.
     pub fn energy(&self, config: u64) -> i64 {
-        let mut s = [0i64; N_SPINS];
+        let mut s = [0i16; N_SPINS];
         for (i, item) in s.iter_mut().enumerate() {
             *item = if (config >> i) & 1 == 1 { 1 } else { -1 };
         }
         let mut e: i64 = 0;
         for a in 0..N_SPINS {
-            let sa = s[a];
-            for b in (a + 1)..N_SPINS {
-                e -= (self.j[a][b] as i64) * sa * s[b];
-            }
+            let sa = s[a] as i64;
+            // Row a against spins b > a, so each pair is counted once.
+            let row = crate::simd::dot_i8_i16(&self.j[a][a + 1..], &s[a + 1..]);
+            e -= row as i64 * sa;
             e -= (self.h[a] as i64) * sa;
         }
         e
     }
 
     /// Mean-field energy of a soft configuration (Q15 magnetisations), scaled by ONE.
-    pub fn energy_mean_field(&self, m: &[i64; N_SPINS]) -> i64 {
+    pub fn energy_mean_field(&self, m: &[i16; N_SPINS]) -> i64 {
         let mut e: i64 = 0;
         for a in 0..N_SPINS {
-            let ma = m[a];
+            let ma = m[a] as i64;
             for b in (a + 1)..N_SPINS {
-                e -= (self.j[a][b] as i64) * ((ma * m[b]) >> Q);
+                e -= (self.j[a][b] as i64) * ((ma * m[b] as i64) >> Q);
             }
             e -= (self.h[a] as i64) * ma;
         }
@@ -237,14 +238,15 @@ impl Hamiltonian {
 
     /// Gradient of the mean-field energy with respect to each magnetisation,
     /// pre-scaled by ONE to preserve integer precision.
+    /// Gradient of the mean-field energy, pre-scaled by ONE.
+    ///
+    /// Every term fits in i32: |J| <= 128 and |m| <= 32767, so a row sums to at
+    /// most 64 * 128 * 32767, about 2.7e8.
     #[inline]
-    fn grad_mean_field(&self, m: &[i64; N_SPINS], out: &mut [i64; N_SPINS]) {
+    fn grad_mean_field(&self, m: &[i16; N_SPINS], out: &mut [i32; N_SPINS]) {
+        crate::simd::matvec_i8_64x64(&self.j, m, out);
         for a in 0..N_SPINS {
-            let mut acc: i64 = 0;
-            for b in 0..N_SPINS {
-                acc += (self.j[a][b] as i64) * m[b];
-            }
-            out[a] = -acc - (self.h[a] as i64) * ONE;
+            out[a] = -out[a] - (self.h[a] as i32) * ONE as i32;
         }
     }
 }
@@ -302,20 +304,19 @@ impl Nano {
     }
 
     /// Forward pass. Returns hidden activations and magnetisations, both Q15.
-    fn forward(&self, z: &[i64; LATENT], a1: &mut [i64; HIDDEN], m: &mut [i64; N_SPINS]) {
+    fn forward(&self, z: &[i64; LATENT], a1: &mut [i16; HIDDEN], m: &mut [i16; N_SPINS]) {
         for k in 0..HIDDEN {
             let mut acc: i64 = 0;
             for j in 0..LATENT {
                 acc += (self.w1[k][j] as i64) * z[j];
             }
-            a1[k] = tanh_q15((acc >> Q) + self.b1[k] as i64);
+            a1[k] = tanh_q15((acc >> Q) + self.b1[k] as i64) as i16;
         }
+        // One pass over the whole 64x32 matrix: dispatch happens once.
+        let mut pre = [0i64; N_SPINS];
+        crate::simd::matvec_i16_64x32(&self.w2, a1, &mut pre);
         for i in 0..N_SPINS {
-            let mut acc: i64 = 0;
-            for k in 0..HIDDEN {
-                acc += (self.w2[i][k] as i64) * a1[k];
-            }
-            m[i] = tanh_q15((acc >> Q) + self.b2[i] as i64);
+            m[i] = tanh_q15((pre[i] >> Q) + self.b2[i] as i64) as i16;
         }
     }
 
@@ -323,13 +324,13 @@ impl Nano {
     fn backward_update(
         &mut self,
         z: &[i64; LATENT],
-        a1: &[i64; HIDDEN],
-        m: &[i64; N_SPINS],
-        g_m: &[i64; N_SPINS],
+        a1: &[i16; HIDDEN],
+        m: &[i16; N_SPINS],
+        g_m: &[i32; N_SPINS],
     ) {
         let mut gp2 = [0i64; N_SPINS];
         for i in 0..N_SPINS {
-            gp2[i] = (g_m[i] * dtanh_q15(m[i])) >> Q;
+            gp2[i] = ((g_m[i] as i64) * dtanh_q15(m[i] as i64)) >> Q;
         }
         let mut g_a1 = [0i64; HIDDEN];
         for k in 0..HIDDEN {
@@ -341,13 +342,13 @@ impl Nano {
         }
         for i in 0..N_SPINS {
             for k in 0..HIDDEN {
-                let g = (gp2[i] * a1[k]) >> Q;
+                let g = (gp2[i] * a1[k] as i64) >> Q;
                 self.w2[i][k] = clamp_i16(self.w2[i][k] as i64 - (g >> LR_SHIFT));
             }
             self.b2[i] = clamp_i16(self.b2[i] as i64 - (gp2[i] >> LR_SHIFT));
         }
         for k in 0..HIDDEN {
-            let gp1 = (g_a1[k] * dtanh_q15(a1[k])) >> Q;
+            let gp1 = (g_a1[k] * dtanh_q15(a1[k] as i64)) >> Q;
             for j in 0..LATENT {
                 let g = (gp1 * z[j]) >> Q;
                 self.w1[k][j] = clamp_i16(self.w1[k][j] as i64 - (g >> LR_SHIFT));
@@ -359,7 +360,7 @@ impl Nano {
 
 /// Pack magnetisations into a hard spin configuration bitmask.
 #[inline]
-pub fn harden(m: &[i64; N_SPINS]) -> u64 {
+pub fn harden(m: &[i16; N_SPINS]) -> u64 {
     let mut c: u64 = 0;
     for i in 0..N_SPINS {
         if m[i] >= 0 {
@@ -413,9 +414,9 @@ pub fn run_attempt(ham: &Hamiltonian, seed: &[u8; 32], nonce: u64) -> Attempt {
     let mut best_config: u64 = 0;
     let mut best_energy: i64 = i64::MAX;
 
-    let mut a1 = [0i64; HIDDEN];
-    let mut m = [0i64; N_SPINS];
-    let mut g_m = [0i64; N_SPINS];
+    let mut a1 = [0i16; HIDDEN];
+    let mut m = [0i16; N_SPINS];
+    let mut g_m = [0i32; N_SPINS];
 
     for step in 0..STEPS {
         let mut step_energies = [0i64; NANOS];
