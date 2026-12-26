@@ -1,0 +1,10 @@
+[package]
+name = "swq-chain"
+version.workspace = true
+edition.workspace = true
+
+[dependencies]
+swq-core = { path = "../swq-core" }
+swq-crypto = { path = "../swq-crypto" }
+blake3 = { workspace = true }
+hex = { workspace = true }

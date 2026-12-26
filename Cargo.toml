@@ -1,0 +1,23 @@
+[workspace]
+resolver = "2"
+members = [
+    "crates/swq-core",
+    "crates/swq-crypto",
+    "crates/swq-chain",
+]
+
+[workspace.package]
+version = "0.1.0"
+edition = "2021"
+
+[workspace.dependencies]
+blake3 = "1"
+hex = "0.4"
+bech32 = "0.11"
+pqcrypto-mldsa = "0.1"
+pqcrypto-traits = "0.3"
+
+[profile.release]
+opt-level = 3
+lto = true
+codegen-units = 1
