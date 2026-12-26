@@ -31,7 +31,7 @@ pub const PREMINE_UNITS: u64 = PREMINE_SQT * COIN;
 /// MUST be set before launching mainnet. While empty, the premine is sent to the
 /// unspendable null address and the node warns loudly on startup, so a chain can
 /// never be started by accident with the premine going somewhere unintended.
-pub const PREMINE_ADDRESS: &str = "sqt1s60gpqzxm3ysz3dyaram7us28m6r8mdzjkr9zg";
+pub const PREMINE_ADDRESS: &str = "sqt1hrts07w95ry8u3q6p308g0vjjqp3umt78j0tcr";
 
 /// The address the premine is actually paid to.
 pub fn premine_recipient() -> Address {
@@ -619,6 +619,25 @@ mod supply_tests {
         assert_eq!(subsidy_at(1), 3 * COIN);
         assert_eq!(subsidy_at(1_000_000), 3 * COIN);
         assert_eq!(subsidy_at(1_000_000_000), 3 * COIN);
+    }
+
+    #[test]
+    fn premine_address_is_configured_and_parses() {
+        // premine_recipient() falls back to the burn address on a malformed
+        // string, and premine_unconfigured() only produces a startup warning.
+        // For 100 billion SQT that is too quiet: fail the build instead.
+        assert!(
+            !PREMINE_ADDRESS.is_empty(),
+            "PREMINE_ADDRESS must be set before mainnet"
+        );
+        assert!(
+            Address::parse(PREMINE_ADDRESS).is_some(),
+            "PREMINE_ADDRESS does not decode as bech32m with the sqt prefix, so \
+             the premine would silently go to the unspendable null address"
+        );
+        assert!(!premine_unconfigured());
+        assert_ne!(premine_recipient(), Address::null());
+        assert_eq!(premine_recipient().to_string(), PREMINE_ADDRESS);
     }
 
     #[test]
