@@ -49,9 +49,9 @@ pub fn premine_unconfigured() -> bool {
 /// Target seconds between blocks.
 pub const TARGET_SPACING: u64 = 120;
 /// Blocks between difficulty retargets.
-pub const RETARGET_INTERVAL: u64 = 60;
+pub const RETARGET_INTERVAL: u64 = 10;
 /// Clamp on how far a single retarget may move, as a divisor/multiplier.
-pub const RETARGET_CLAMP: u64 = 4;
+pub const RETARGET_CLAMP: u64 = 8;
 /// Maximum transactions in a block.
 pub const MAX_BLOCK_TXS: usize = 512;
 /// How far into the future a block timestamp may sit.
