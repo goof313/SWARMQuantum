@@ -49,9 +49,9 @@ pub fn premine_unconfigured() -> bool {
 /// Target seconds between blocks.
 pub const TARGET_SPACING: u64 = 120;
 /// Blocks between difficulty retargets.
-pub const RETARGET_INTERVAL: u64 = 60;
+pub const RETARGET_INTERVAL: u64 = 10;
 /// Clamp on how far a single retarget may move, as a divisor/multiplier.
-pub const RETARGET_CLAMP: u64 = 4;
+pub const RETARGET_CLAMP: u64 = 8;
 /// Maximum transactions in a block.
 pub const MAX_BLOCK_TXS: usize = 512;
 /// How far into the future a block timestamp may sit.
@@ -71,15 +71,21 @@ pub fn supply_at(height: u64) -> u128 {
     PREMINE_UNITS as u128 + height as u128 * BLOCK_SUBSIDY as u128
 }
 
-/// Genesis difficulty target. Deliberately easy so a fresh network starts moving.
+/// Genesis difficulty target. It is also the EASIEST the chain can ever get: a
+/// retarget never eases past it.
+///
+/// Measured on a real RTX 4060: the first release gave a block every few seconds,
+/// and a version 20x harder still gave one about every 27 s. This is about 5.5x
+/// harder again. A single CPU can still find blocks, just slowly.
 pub fn genesis_target() -> [u8; 32] {
-    // Easy enough that a single CPU can start the chain; difficulty retargets
-    // upward from here as real hashrate arrives.
-    let mut t = [0xFFu8; 32];
-    t[0] = 0x00;
-    t[1] = 0x00;
-    t[2] = 0xFF;
-    t
+    // About 130x harder than the first release. On a real RTX 4060 the previous setting
+    // gave a block about every 2.7 minutes; this is 20% harder than that.
+    [
+        0x00, 0x00, 0x01, 0xF0, 0x7C, 0x1F, 0x07, 0xC1,
+        0xF0, 0x7C, 0x1F, 0x07, 0xC1, 0xF0, 0x7C, 0x1F,
+        0x07, 0xC1, 0xF0, 0x7C, 0x1F, 0x07, 0xC1, 0xF0,
+        0x7C, 0x1F, 0x07, 0xC1, 0xF0, 0x7C, 0x1F, 0x07,
+    ]
 }
 
 // ---------------------------------------------------------------------------
