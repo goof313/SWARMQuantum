@@ -71,14 +71,18 @@ pub fn supply_at(height: u64) -> u128 {
     PREMINE_UNITS as u128 + height as u128 * BLOCK_SUBSIDY as u128
 }
 
-/// Genesis difficulty target. Deliberately easy so a fresh network starts moving.
+/// Genesis difficulty target. It is also the EASIEST the chain can ever get: a
+/// retarget never eases past it.
+///
+/// About 20 times harder than the first release, so one RTX 4060 (about 47,000
+/// attempts a second) averages roughly one block every couple of minutes from
+/// block 1 instead of one every few seconds. A single CPU can still find blocks,
+/// just slowly.
 pub fn genesis_target() -> [u8; 32] {
-    // Easy enough that a single CPU can start the chain; difficulty retargets
-    // upward from here as real hashrate arrives.
-    let mut t = [0xFFu8; 32];
+    let mut t = [0xCCu8; 32];
     t[0] = 0x00;
     t[1] = 0x00;
-    t[2] = 0xFF;
+    t[2] = 0x0C;
     t
 }
 
