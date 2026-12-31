@@ -74,16 +74,18 @@ pub fn supply_at(height: u64) -> u128 {
 /// Genesis difficulty target. It is also the EASIEST the chain can ever get: a
 /// retarget never eases past it.
 ///
-/// About 20 times harder than the first release, so one RTX 4060 (about 47,000
-/// attempts a second) averages roughly one block every couple of minutes from
-/// block 1 instead of one every few seconds. A single CPU can still find blocks,
-/// just slowly.
+/// Measured on a real RTX 4060: the first release gave a block every few seconds,
+/// and a version 20x harder still gave one about every 27 s. This is about 5.5x
+/// harder again. A single CPU can still find blocks, just slowly.
 pub fn genesis_target() -> [u8; 32] {
-    let mut t = [0xCCu8; 32];
-    t[0] = 0x00;
-    t[1] = 0x00;
-    t[2] = 0x0C;
-    t
+    // About 110x harder than the first release: one RTX 4060 (about 47,000 attempts a
+    // second) averages a block every two to three minutes from block 1.
+    [
+        0x00, 0x00, 0x02, 0x53, 0xC8, 0x25, 0x3C, 0x82,
+        0x53, 0xC8, 0x25, 0x3C, 0x82, 0x53, 0xC8, 0x25,
+        0x3C, 0x82, 0x53, 0xC8, 0x25, 0x3C, 0x82, 0x53,
+        0xC8, 0x25, 0x3C, 0x82, 0x53, 0xC8, 0x25, 0x3C,
+    ]
 }
 
 // ---------------------------------------------------------------------------
