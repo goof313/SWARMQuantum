@@ -230,3 +230,25 @@ impl std::fmt::Debug for Address {
     }
 }
 
+
+#[cfg(test)]
+mod hostile_input_tests {
+    use super::*;
+
+    #[test]
+    fn junk_keys_signatures_and_addresses_never_panic() {
+        let mut x = 0x1234_5678_9ABC_DEF0u64;
+        let mut next = || {
+            x = x.wrapping_mul(6364136223846793005).wrapping_add(1442695040888963407);
+            (x >> 33) as usize
+        };
+        for _ in 0..300 {
+            let pk: Vec<u8> = (0..next() % 2600).map(|_| next() as u8).collect();
+            let sig: Vec<u8> = (0..next() % 2600).map(|_| next() as u8).collect();
+            assert!(!verify_signature(&pk, b"message", &sig));
+            let _ = Address::from_pubkey(&pk);
+            let s: String = (0..next() % 80).map(|_| (32 + next() % 95) as u8 as char).collect();
+            let _ = Address::parse(&s);
+        }
+    }
+}

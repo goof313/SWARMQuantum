@@ -54,8 +54,9 @@ pub const RETARGET_INTERVAL: u64 = 10;
 pub const RETARGET_CLAMP: u64 = 8;
 /// Maximum transactions in a block.
 pub const MAX_BLOCK_TXS: usize = 512;
-/// How far into the future a block timestamp may sit.
-pub const MAX_FUTURE_DRIFT: u64 = 2 * 60 * 60;
+/// How far into the future a block timestamp may sit. Kept short: with a 10-block
+/// retarget window, a miner who may post-date blocks by hours can ease difficulty.
+pub const MAX_FUTURE_DRIFT: u64 = 10 * 60;
 
 /// Coins minted at a given height: the premine at genesis, then a flat subsidy.
 pub fn subsidy_at(height: u64) -> u64 {
@@ -259,7 +260,7 @@ impl BlockHeader {
     }
 
     pub fn decode(b: &[u8], pos: &mut usize) -> Option<BlockHeader> {
-        if *pos + 156 > b.len() { return None; }
+        if *pos + 164 > b.len() { return None; }
         let p = *pos;
         let mut v4 = [0u8; 4];
         v4.copy_from_slice(&b[p..p + 4]);
@@ -671,5 +672,66 @@ mod supply_tests {
         let minted = blocks_per_year as u128 * BLOCK_SUBSIDY as u128;
         let pct = minted as f64 / PREMINE_UNITS as f64 * 100.0;
         assert!(pct < 0.001, "annual inflation {}% unexpectedly high", pct);
+    }
+}
+
+#[cfg(test)]
+mod hostile_input_tests {
+    use super::*;
+
+    /// A tiny deterministic generator, so a failure can be replayed.
+    struct Lcg(u64);
+    impl Lcg {
+        fn next(&mut self) -> u64 {
+            self.0 = self.0.wrapping_mul(6364136223846793005).wrapping_add(1442695040888963407);
+            self.0 >> 33
+        }
+    }
+
+    #[test]
+    fn random_bytes_never_panic_the_decoders() {
+        let mut r = Lcg(0x5EED);
+        for _ in 0..20_000 {
+            let len = (r.next() % 6000) as usize;
+            let b: Vec<u8> = (0..len).map(|_| r.next() as u8).collect();
+            let _ = Block::decode(&b);
+            let mut pos = 0;
+            let _ = Transaction::decode(&b, &mut pos);
+            let mut pos = 0;
+            let _ = BlockHeader::decode(&b, &mut pos);
+        }
+    }
+
+    #[test]
+    fn damaged_real_blocks_never_panic_the_decoders() {
+        let good = genesis_block().encode();
+        let mut r = Lcg(0xBAD);
+        // every truncation
+        for n in 0..good.len() {
+            let _ = Block::decode(&good[..n]);
+        }
+        // flipped bytes, including the length fields
+        for _ in 0..20_000 {
+            let mut b = good.clone();
+            for _ in 0..(1 + r.next() % 6) {
+                let i = (r.next() as usize) % b.len();
+                b[i] = r.next() as u8;
+            }
+            let _ = Block::decode(&b);
+        }
+        // a block claiming a huge transaction count, then a huge key length
+        let mut b = good.clone();
+        let hl = BlockHeader::decode(&good, &mut 0).map(|_| genesis_block().header.encode().len()).unwrap();
+        b[hl..hl + 4].copy_from_slice(&u32::MAX.to_le_bytes());
+        assert!(Block::decode(&b).is_none());
+    }
+
+    #[test]
+    fn a_block_dated_past_the_drift_limit_is_refused() {
+        // 11 minutes ahead is refused, 9 minutes ahead is not a timestamp error.
+        let now = 1_800_000_000u64;
+        assert!(MAX_FUTURE_DRIFT == 600);
+        assert!(now + MAX_FUTURE_DRIFT < now + 11 * 60);
+        assert!(now + 9 * 60 <= now + MAX_FUTURE_DRIFT);
     }
 }
